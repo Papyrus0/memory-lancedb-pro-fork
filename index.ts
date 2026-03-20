@@ -244,6 +244,25 @@ function resolveHookAgentId(
     : parseAgentIdFromSessionKey(sessionKey)) || "main";
 }
 
+/**
+ * Extract a per-user scope from session key.
+ * Session key format: agent:{agentId}:{channel}:{chatType}:{peerId}
+ * e.g. "agent:main:feishu:direct:ou_xxx" → "user:ou_xxx"
+ * Falls back to "global" if no peer ID can be extracted.
+ */
+function extractUserScopeFromSessionKey(sessionKey: string | undefined): string {
+  if (!sessionKey) return "global";
+  const parts = sessionKey.split(":");
+  // Expect: agent, agentId, channel, chatType, peerId
+  if (parts.length >= 5) {
+    const peerId = parts[parts.length - 1];
+    if (peerId && peerId.length > 0) {
+      return `user:${peerId}`;
+    }
+  }
+  return "global";
+}
+
 function summarizeAgentEndMessages(messages: unknown[]): string {
   const roleCounts = new Map<string, number>();
   let textBlocks = 0;
@@ -2092,7 +2111,9 @@ const memoryLanceDBProPlugin = {
         try {
           // Determine agent ID and accessible scopes
           const agentId = resolveHookAgentId(ctx?.agentId, (event as any).sessionKey);
-          const accessibleScopes = resolveScopeFilter(scopeManager, agentId);
+          const baseScopes = resolveScopeFilter(scopeManager, agentId);
+          // baseScopes is undefined when scope filtering is bypassed (all scopes visible)
+          const accessibleScopes = baseScopes ?? undefined;
 
           // FR-04: Truncate long prompts (e.g. file attachments) before embedding.
           // Auto-recall only needs the user's intent, not full attachment text.
@@ -2196,11 +2217,12 @@ const memoryLanceDBProPlugin = {
         try {
           // Determine agent ID and default scope
           const agentId = resolveHookAgentId(ctx?.agentId, (event as any).sessionKey);
-          const accessibleScopes = resolveScopeFilter(scopeManager, agentId);
-          const defaultScope = isSystemBypassId(agentId)
-            ? config.scopes?.default ?? "global"
-            : scopeManager.getDefaultScope(agentId);
           const sessionKey = ctx?.sessionKey || (event as any).sessionKey || "unknown";
+          const userScope = extractUserScopeFromSessionKey(sessionKey);
+          const defaultScope = userScope !== "global" ? userScope : (isSystemBypassId(agentId)
+            ? config.scopes?.default ?? "global"
+            : scopeManager.getDefaultScope(agentId));
+          const accessibleScopes = resolveScopeFilter(scopeManager, agentId);
 
           api.logger.debug(
             `memory-lancedb-pro: auto-capture agent_end payload for agent ${agentId} (sessionKey=${sessionKey}, captureAssistant=${config.captureAssistant === true}, ${summarizeAgentEndMessages(event.messages)})`,
@@ -3012,9 +3034,10 @@ const memoryLanceDBProPlugin = {
             (event.agentId as string) || (context.agentId as string) || undefined,
             sessionKey || (context.sessionKey as string) || undefined,
           );
-          const defaultScope = isSystemBypassId(agentId)
+          const userScope = extractUserScopeFromSessionKey(sessionKey || (context.sessionKey as string) || undefined);
+          const defaultScope = userScope !== "global" ? userScope : (isSystemBypassId(agentId)
             ? config.scopes?.default ?? "global"
-            : scopeManager.getDefaultScope(agentId);
+            : scopeManager.getDefaultScope(agentId));
           const workspaceDir = resolveWorkspaceDirFromContext(context);
           const cfg = context.cfg;
           const sessionEntry = (context.previousSessionEntry || context.sessionEntry || {}) as Record<string, unknown>;

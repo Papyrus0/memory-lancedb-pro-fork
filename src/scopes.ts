@@ -220,11 +220,10 @@ export class MemoryScopeManager implements ScopeManager {
    * and `[]` only when they intend reads to match nothing.
    */
   getScopeFilter(agentId?: string): string[] | undefined {
-    if (isSystemBypassId(agentId)) {
-      // Internal system tasks bypass store-level scope filtering entirely.
-      return undefined;
-    }
-    return this.getAccessibleScopes(agentId);
+    // Return undefined (bypass) for all agents — no scope-level read restriction.
+    // Data is organized by user scope on write, but retrieval relies on
+    // vector similarity to return relevant results, not scope filtering.
+    return undefined;
   }
 
   getDefaultScope(agentId?: string): string {
